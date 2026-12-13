@@ -15,7 +15,7 @@ user. It answers plain HTTP on 8080 with a redirect to HTTPS on 8443.
 
 This repository also holds the adapter that speaks lemonfiber's `proxy.front`
 contract in front of Traefik: a Rust crate built on the core's adapter kit, into
-the image `ghcr.io/lemonfiber/traefik-adapter`, published from every commit on
+the image `ghcr.io/lemonfiber-plugins/traefik`, published from every commit on
 `main` and from each tag the release train cuts. It writes the routes and
 certificates the core hands it as `dynamic.toml` into Traefik's configuration
 directory, which it shares and Traefik only reads. Traefik's file provider

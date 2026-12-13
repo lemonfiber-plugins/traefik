@@ -1,4 +1,4 @@
-# Task runner for lemonfiber/plugin-traefik. `just` with no argument lists these.
+# Task runner for lemonfiber-plugins/traefik. `just` with no argument lists these.
 default:
     @just --list
 
