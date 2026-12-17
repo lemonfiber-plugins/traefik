@@ -1,5 +1,5 @@
 {
-  "recorded_from": "docker.io/library/traefik@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267",
+  "recorded_from": "docker.io/library/traefik@sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4",
   "note": "Run in the container lemonfiber makes for the service, as the operator's user under its posture with no network: it exits 0 only as a user that is not root, holds, may take up and passes on no capability, and has no-new-privileges set, so its permitted set can never grow. The uid, gid and bounding set it ran with follow.",
   "run": {
     "args": ["sh", "-c", "test \"$(id -u)\" -ne 0 && test \"$(id -g)\" -ne 0 && grep -E '^(Cap(Prm|Eff|Amb)|NoNewPrivs):' /proc/self/status && grep -E '^(Uid|Gid|CapBnd):' /proc/self/status"]
