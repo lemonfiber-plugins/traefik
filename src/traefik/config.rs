@@ -140,6 +140,20 @@ pub fn started(starting: &Value, table: &Routing) -> Result<Value, Refused> {
     Ok(started)
 }
 
+/// The entry points of `starting` that a table's ports are answered on.
+#[must_use]
+pub fn lan_points(starting: &Value) -> Value {
+    starting
+        .get("entryPoints")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| name.starts_with(LAN))
+        .map(|(name, point)| (name.clone(), point.clone()))
+        .collect::<Map<String, Value>>()
+        .into()
+}
+
 /// Every port `table` answers a route on by no name, each held to answering one route.
 fn lan_ports(table: &Routing) -> Result<Vec<u16>, Refused> {
     let mut ports = Vec::new();

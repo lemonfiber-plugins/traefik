@@ -57,10 +57,18 @@ Re-record whenever the adapter's answers or either digest change.
   and count what Traefik answers itself (`addInternals`): without it Traefik says
   nothing of requests until the household makes one. The adapter writes `dynamic.toml` and the table it came from,
   `routing.json`, through `lemonfiber_adapter_kit::shared`, and `apply` and
-  `reload` answer that the table is in force at once. A configuration that is
-  not the one rendered from the table is refused, not served, and `reload`
-  writes it again from the table. Traefik refuses an empty router table, so a
+  `reload` answer that the table is in force at once, or on a restart where the
+  `lan-` entry points in `traefik.toml` changed with it. Traefik refuses an empty router table, so a
   table with no route is written as no `http` section at all.
+- **`routing.json` is written first and holds digests** of the `dynamic.toml`
+  being written, and of the `dynamic.toml` and `lan-` entry points it replaces.
+  Files that are either, or the ones the plugin ships, are lemonfiber's own:
+  where they are not the ones of the table last written, `routing` answers no
+  route, so the core applies the table again. Anything else was changed by hand:
+  it is refused, never written over, and the refusal says how to go on, which is
+  to delete `routing.json`. Everything in `traefik.toml` but the `lan-` entry
+  points is the operator's to change. The shipped files are built into the
+  adapter, so the image is built from `config` too.
 - **Every value is held to its grammar before anything is written**: a name is
   a DNS name, never a wildcard and never the name of two routes; a host is a DNS
   name or an IPv4 address; a port is not zero; a certificate or key is a plain

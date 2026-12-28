@@ -6,7 +6,10 @@ use lemonfiber_ports::http::{Http, Request, Response, Unreachable};
 use lemonfiber_ports::service::{Applied, Failure, Proxying, Route, Routing, Tls};
 
 use super::config::{self, DYNAMIC, STARTING, TABLE};
-use super::{Traefik, HEALTH, SERVICE};
+use super::written::Record;
+use super::{
+    unrouted, Traefik, CHANGED, CHANGED_POINTS, HEALTH, SERVICE, SHIPPED as SHIPPED_DYNAMIC, UNREAD,
+};
 use crate::adapter::SERVING;
 
 struct Directory(PathBuf);
@@ -131,25 +134,6 @@ async fn nothing_written_yet_reads_as_no_route() {
 }
 
 #[tokio::test]
-async fn a_configuration_changed_by_hand_is_refused_until_a_reload_writes_it_again() {
-    let directory = Directory::new("edited");
-    let traefik = traefik(&directory.0);
-    assert!(traefik.apply(&table()).await.is_ok());
-    let _ = std::fs::write(
-        directory.0.join(DYNAMIC),
-        "[http.routers.theirs]\nrule = \"PathPrefix(`/`)\"\nservice = \"api@internal\"\n",
-    );
-
-    assert!(matches!(
-        traefik.routing().await,
-        Err(Failure::Refused { .. })
-    ));
-    assert!(matches!(traefik.reload().await, Ok(Applied::Now)));
-    assert_eq!(configuration(&directory), config::rendered(&table()).ok());
-    assert_eq!(traefik.routing().await.ok(), Some(table()));
-}
-
-#[tokio::test]
 async fn a_reload_writes_the_same_configuration_again() {
     let directory = Directory::new("reloaded");
     let traefik = traefik(&directory.0);
@@ -170,28 +154,6 @@ async fn a_reload_with_no_table_written_writes_nothing() {
         Ok(Applied::Now)
     ));
 
-    assert!(directory.file(DYNAMIC).is_empty());
-}
-
-#[tokio::test]
-async fn a_reload_of_a_table_no_configuration_could_carry_writes_nothing() {
-    let directory = Directory::new("reloaded-unnamed");
-    let mut unnamed = table();
-    unnamed.routes = vec![Route {
-        name: "*.home.example".to_owned(),
-        host: "door".to_owned(),
-        port: 8096,
-        lan: None,
-    }];
-    let _ = std::fs::write(
-        directory.0.join(TABLE),
-        serde_json::to_vec(&unnamed).unwrap_or_default(),
-    );
-
-    assert!(matches!(
-        traefik(&directory.0).reload().await,
-        Err(Failure::Refused { .. })
-    ));
     assert!(directory.file(DYNAMIC).is_empty());
 }
 
@@ -270,19 +232,6 @@ async fn a_table_that_is_a_link_or_not_a_plain_file_is_refused_naming_it() {
 }
 
 #[tokio::test]
-async fn a_table_with_no_configuration_beside_it_is_refused() {
-    let directory = Directory::new("unconfigured");
-    let traefik = traefik(&directory.0);
-    assert!(traefik.apply(&table()).await.is_ok());
-    let _ = std::fs::remove_file(directory.0.join(DYNAMIC));
-
-    assert!(matches!(
-        traefik.routing().await,
-        Err(Failure::Refused { .. })
-    ));
-}
-
-#[tokio::test]
 async fn every_refusal_of_a_table_says_what_it_refused() {
     let directory = Directory::new("refusals");
     let traefik = traefik(&directory.0);
@@ -335,44 +284,6 @@ async fn every_refusal_of_a_table_says_what_it_refused() {
 }
 
 #[tokio::test]
-async fn a_table_written_by_hand_that_no_configuration_could_carry_is_refused() {
-    let directory = Directory::new("handwritten");
-    let mut unnamed = table();
-    unnamed.routes = vec![Route {
-        name: "*.home.example".to_owned(),
-        host: "door".to_owned(),
-        port: 8096,
-        lan: None,
-    }];
-    let _ = std::fs::write(
-        directory.0.join(TABLE),
-        serde_json::to_vec(&unnamed).unwrap_or_default(),
-    );
-
-    let refused = traefik(&directory.0).routing().await;
-
-    assert!(
-        matches!(&refused, Err(Failure::Refused { detail, .. }) if detail.contains("not a plain DNS name")),
-        "{refused:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_configuration_that_is_not_toml_is_refused() {
-    let directory = Directory::new("untoml");
-    let traefik = traefik(&directory.0);
-    assert!(traefik.apply(&table()).await.is_ok());
-    let _ = std::fs::write(directory.0.join(DYNAMIC), "[http");
-
-    let refused = traefik.routing().await;
-
-    assert!(
-        matches!(&refused, Err(Failure::Refused { detail, .. }) if detail.contains("could not be read")),
-        "{refused:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_route_answered_on_a_port_adds_its_entry_point_to_the_starting_configuration_in_force_once_traefik_starts(
 ) {
     let directory = Directory::new("lan");
@@ -403,23 +314,6 @@ async fn a_route_answered_on_a_port_adds_its_entry_point_to_the_starting_configu
 }
 
 #[tokio::test]
-async fn a_starting_configuration_that_lost_a_tables_port_is_refused_until_a_reload_writes_it_again(
-) {
-    let directory = Directory::new("lan-edited");
-    let _ = std::fs::write(directory.0.join(STARTING), SHIPPED);
-    let traefik = traefik(&directory.0);
-    assert!(traefik.apply(&answered_on(5055)).await.is_ok());
-    let _ = std::fs::write(directory.0.join(STARTING), SHIPPED);
-
-    assert!(matches!(
-        traefik.routing().await,
-        Err(Failure::Refused { detail, .. }) if detail.contains("does not answer the table's ports")
-    ));
-    assert!(matches!(traefik.reload().await, Ok(Applied::OnRestart)));
-    assert_eq!(traefik.routing().await.ok(), Some(answered_on(5055)));
-}
-
-#[tokio::test]
 async fn a_starting_configuration_that_is_not_toml_is_refused() {
     let directory = Directory::new("lan-unreadable");
     let _ = std::fs::write(directory.0.join(STARTING), "[entryPoints");
@@ -428,4 +322,252 @@ async fn a_starting_configuration_that_is_not_toml_is_refused() {
         traefik(&directory.0).apply(&answered_on(5055)).await,
         Err(Failure::Refused { detail, .. }) if detail.contains("starting configuration could not be read")
     ));
+}
+
+/// Another table than [`answered_on`] one port, as a service added leaves it, on another.
+fn grown() -> Routing {
+    let mut grown = answered_on(5056);
+    grown.tls = Tls::Files {
+        certificate: "home.pem".to_owned(),
+        key: "home.key".to_owned(),
+    };
+    grown.routes.push(Route {
+        name: "listen.home.example".to_owned(),
+        host: "records".to_owned(),
+        port: 4533,
+        lan: None,
+    });
+    grown
+}
+
+/// The record, the dynamic configuration and the starting one in a directory, each none
+/// where it is not there.
+type Files = [Option<String>; 3];
+
+const NAMES: [&str; 3] = [TABLE, DYNAMIC, STARTING];
+
+fn files(directory: &Directory) -> Files {
+    NAMES.map(|name| std::fs::read_to_string(directory.0.join(name)).ok())
+}
+
+fn put(directory: &Directory, files: &Files) {
+    for (name, held) in NAMES.iter().zip(files) {
+        let at = directory.0.join(name);
+        let _ = match held {
+            Some(held) => std::fs::write(at, held),
+            None => std::fs::remove_file(at),
+        };
+    }
+}
+
+fn shipped() -> [Option<String>; 2] {
+    [
+        std::str::from_utf8(SHIPPED_DYNAMIC).ok().map(str::to_owned),
+        Some(SHIPPED.to_owned()),
+    ]
+}
+
+/// Every state lemonfiber itself leaves the files in with [`grown`] written last, and what
+/// each answers: the write of it over a table on another port cut off before the first
+/// file, after the first, after the second and after the third, the plugin removed and
+/// installed again, and either configuration shipped or gone alone.
+async fn own_states(directory: &Directory) -> Vec<(Files, Routing)> {
+    let [dynamic, starting] = shipped();
+    put(directory, &[None, dynamic.clone(), starting.clone()]);
+    let traefik = traefik(&directory.0);
+    assert!(traefik.apply(&answered_on(5055)).await.is_ok());
+    let old = files(directory);
+    assert!(traefik.apply(&grown()).await.is_ok());
+    let new = files(directory);
+    let unfinished = unrouted(grown().tls);
+    let [record, written, started] = new.clone();
+    let [_, old_dynamic, old_starting] = old.clone();
+    vec![
+        (old, answered_on(5055)),
+        (
+            [record.clone(), old_dynamic, old_starting.clone()],
+            unfinished.clone(),
+        ),
+        (
+            [record.clone(), written.clone(), old_starting],
+            unfinished.clone(),
+        ),
+        (new, grown()),
+        (
+            [record.clone(), dynamic.clone(), starting.clone()],
+            unfinished.clone(),
+        ),
+        ([record.clone(), written, starting], unfinished.clone()),
+        (
+            [record.clone(), dynamic, started.clone()],
+            unfinished.clone(),
+        ),
+        ([record, None, started], unfinished),
+    ]
+}
+
+fn refused_as<T>(answered: &Result<T, Failure>, said: &str) -> bool {
+    matches!(answered, Err(Failure::Refused { detail, .. }) if detail == said)
+}
+
+#[tokio::test]
+async fn every_state_lemonfiber_leaves_the_files_in_takes_the_next_table_whole() {
+    let directory = Directory::new("own-states");
+    let traefik = traefik(&directory.0);
+
+    for (left, answers) in own_states(&directory).await {
+        for next in [
+            table(),
+            answered_on(5055),
+            grown(),
+            unrouted(Tls::Automatic),
+        ] {
+            put(&directory, &left);
+            let _ = std::fs::write(directory.0.join(format!(".{TABLE}.writing")), "{\"table\":");
+            assert_eq!(traefik.routing().await.ok().as_ref(), Some(&answers));
+            let ports = config::started(&starting(&directory).unwrap_or_default(), &next).ok();
+            let restarts = ports != starting(&directory);
+            assert_eq!(
+                traefik.apply(&next).await.ok(),
+                Some(if restarts {
+                    Applied::OnRestart
+                } else {
+                    Applied::Now
+                })
+            );
+            assert_eq!(traefik.routing().await.ok(), Some(next));
+            assert_eq!(starting(&directory), ports);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reload_finishes_the_table_written_last() {
+    let directory = Directory::new("reload-finishes");
+    let traefik = traefik(&directory.0);
+
+    for (left, _) in own_states(&directory).await.into_iter().skip(1) {
+        put(&directory, &left);
+        assert!(traefik.reload().await.is_ok());
+        assert_eq!(traefik.routing().await.ok(), Some(grown()));
+    }
+}
+
+#[tokio::test]
+async fn a_write_cut_off_over_one_cut_off_is_finished_by_the_next() {
+    let directory = Directory::new("cut-off-twice");
+    let traefik = traefik(&directory.0);
+    let states = own_states(&directory).await;
+
+    for (left, _) in &states {
+        for (cut, next) in [(2, answered_on(5057)), (1, answered_on(5058)), (1, table())] {
+            put(&directory, left);
+            let mut held = files(&directory);
+            assert!(traefik.apply(&next).await.is_ok());
+            for (at, one) in files(&directory).into_iter().enumerate().take(cut) {
+                if let Some(slot) = held.get_mut(at) {
+                    *slot = one;
+                }
+            }
+            put(&directory, &held);
+            assert!(traefik.routing().await.is_ok());
+            assert!(traefik.apply(&grown()).await.is_ok());
+            assert_eq!(traefik.routing().await.ok(), Some(grown()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_changed_by_hand_is_refused_in_every_state_and_the_way_on_works() {
+    let directory = Directory::new("states-edited");
+    let traefik = traefik(&directory.0);
+    let theirs = "[http.routers.theirs]\nrule = \"PathPrefix(`/`)\"\n".to_owned();
+    let port = format!("{SHIPPED}\n[entryPoints.lan-6000]\naddress = \":6000\"\n");
+
+    for (left, _) in own_states(&directory).await {
+        let [record, dynamic, starting] = left.clone();
+        let edited = record.as_ref().map(|held| held.replace("door", "theirs"));
+        assert_ne!(edited, record);
+        for (changed, said) in [
+            ([edited, dynamic.clone(), starting.clone()], UNREAD),
+            (
+                [Some("{}".to_owned()), dynamic.clone(), starting.clone()],
+                UNREAD,
+            ),
+            (
+                [record.clone(), Some(theirs.clone()), starting.clone()],
+                CHANGED,
+            ),
+            (
+                [record.clone(), Some("[http".to_owned()), starting],
+                CHANGED,
+            ),
+            ([record, dynamic, Some(port.clone())], CHANGED_POINTS),
+        ] {
+            put(&directory, &changed);
+
+            assert!(refused_as(&traefik.routing().await, said));
+            assert!(refused_as(&traefik.apply(&grown()).await, said));
+            assert!(refused_as(&traefik.reload().await, said));
+            assert_eq!(files(&directory), changed);
+
+            let [_, dynamic, starting] = changed;
+            put(&directory, &[None, dynamic, starting]);
+            assert_eq!(traefik.routing().await.ok(), Some(unrouted(Tls::Automatic)));
+            assert!(traefik.apply(&grown()).await.is_ok());
+            assert_eq!(traefik.routing().await.ok(), Some(grown()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_entry_point_of_the_operators_own_stays_and_is_no_change_to_refuse() {
+    let directory = Directory::new("own-point");
+    let traefik = traefik(&directory.0);
+    let with_theirs = format!("{SHIPPED}\n[entryPoints.theirs]\naddress = \":7000\"\n");
+    let _ = std::fs::write(directory.0.join(STARTING), &with_theirs);
+
+    for next in [answered_on(5055), grown(), table()] {
+        assert!(traefik.apply(&next).await.is_ok());
+        assert_eq!(traefik.routing().await.ok(), Some(next));
+    }
+    assert_eq!(
+        starting(&directory),
+        toml::from_str::<serde_json::Value>(&with_theirs).ok()
+    );
+}
+
+#[tokio::test]
+async fn what_an_adapter_rendering_it_otherwise_wrote_is_written_again() {
+    let directory = Directory::new("rendered-otherwise");
+    let traefik = traefik(&directory.0);
+    let otherwise = "[http]\n";
+    let nothing = serde_json::Value::default();
+    let record = Record::of(
+        table(),
+        otherwise.as_bytes(),
+        None,
+        &config::lan_points(&nothing),
+    );
+    let record = serde_json::to_string(&record).ok();
+    put(&directory, &[record, Some(otherwise.to_owned()), None]);
+
+    assert_eq!(traefik.routing().await.ok(), Some(unrouted(Tls::Automatic)));
+    assert!(traefik.apply(&table()).await.is_ok());
+    assert_eq!(traefik.routing().await.ok(), Some(table()));
+}
+
+#[tokio::test]
+async fn a_starting_configuration_gone_answers_no_route_where_the_table_answers_ports() {
+    let directory = Directory::new("starting-gone");
+    let traefik = traefik(&directory.0);
+    let _ = own_states(&directory).await;
+    let _ = std::fs::remove_file(directory.0.join(STARTING));
+
+    assert_eq!(traefik.routing().await.ok(), Some(unrouted(grown().tls)));
+    assert!(matches!(
+        traefik.apply(&grown()).await,
+        Err(Failure::Refused { detail, .. }) if detail.contains("starting configuration is not there")
+    ));
+    assert!(traefik.apply(&table()).await.is_ok());
 }

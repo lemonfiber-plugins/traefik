@@ -1,8 +1,13 @@
 //! Traefik, told the routing table it serves through the dynamic configuration its file
 //! provider watches, which it takes up without a restart, and the ports it answers a route
 //! on by no name through its starting configuration, which it takes up when it starts.
+//!
+//! Configurations that are lemonfiber's own but not the ones of the table last written, as a
+//! write cut off or a plugin removed and installed again leaves them, answer no route, so
+//! the core applies the table again. One changed by hand is refused and never written over.
 
 pub mod config;
+pub mod written;
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +19,7 @@ use lemonfiber_ports::service::{Applied, Failure, Proxying, Routing, Tls};
 use serde_json::Value;
 
 use self::config::{Refused, DYNAMIC, STARTING, TABLE};
+use self::written::Record;
 
 /// What a failure names Traefik as.
 pub const SERVICE: &str = "Traefik";
@@ -21,7 +27,31 @@ pub const SERVICE: &str = "Traefik";
 /// Where Traefik says it serves, which its health check asks.
 pub const HEALTH: &str = "/ping";
 
+/// The dynamic configuration the plugin ships.
+pub const SHIPPED: &[u8] = include_bytes!("../config/traefik/dynamic.toml");
+
+/// The starting configuration the plugin ships.
+pub const SHIPPED_STARTING: &[u8] = include_bytes!("../config/traefik/traefik.toml");
+
+/// What a refusal of a dynamic configuration changed by hand says: which file, and how to
+/// go on. The names are those the operator sees, beneath lemonfiber's stack directory.
+pub const CHANGED: &str = "config/traefik/dynamic.toml was changed by something other than \
+    lemonfiber. To keep your change, leave it; lemonfiber then changes no routes. To let \
+    lemonfiber write it again, delete routing.json beside it and run `lemonfiber seed`.";
+
+/// What a refusal of a starting configuration whose `lan` entry points were changed by hand
+/// says.
+pub const CHANGED_POINTS: &str = "the lan- entry points in config/traefik/traefik.toml were \
+    changed by something other than lemonfiber. To keep your change, leave it; lemonfiber \
+    then changes no routes. To let lemonfiber write them again, delete routing.json beside \
+    it and run `lemonfiber seed`.";
+
 const MODE: u32 = 0o644;
+
+/// What a refusal of a record that was changed, or that this adapter did not write, says.
+pub const UNREAD: &str = "config/traefik/routing.json is not as lemonfiber writes it, so \
+    lemonfiber changes no routes. To go on, delete it and run `lemonfiber seed`: lemonfiber \
+    then writes it and dynamic.toml again.";
 
 /// One Traefik, told what to serve through its configuration directory.
 pub struct Traefik {
@@ -67,54 +97,112 @@ impl Traefik {
             .map_err(unshared)
     }
 
-    async fn written(&self) -> Result<Option<Routing>, Failure> {
-        self.read(TABLE)
+    /// How far the table last written stands in Traefik's configuration directory.
+    async fn standing(&self) -> Result<Standing, Failure> {
+        let Some(bytes) = self.read(TABLE).await? else {
+            return Ok(Standing::Unwritten);
+        };
+        let record = Record::read(&bytes).ok_or_else(|| refused(UNREAD))?;
+        let held = self.read(DYNAMIC).await?;
+        let wrote = held.as_ref().is_some_and(|held| record.wrote(held));
+        let own = held
+            .as_ref()
+            .is_none_or(|held| wrote || record.replaces(held) || held == SHIPPED);
+        if !own {
+            return Err(refused(CHANGED));
+        }
+        let started = self.points(&record).await?;
+        let table = record.table().clone();
+        let current = started && wrote && rendered(&table).ok() == held;
+        Ok(if current {
+            Standing::Written(table)
+        } else {
+            Standing::Unfinished(table)
+        })
+    }
+
+    /// Whether the starting configuration answers the ports of the table `record` holds, where
+    /// its `lan` entry points are lemonfiber's own.
+    ///
+    /// # Errors
+    ///
+    /// Where they were changed by hand.
+    async fn points(&self, record: &Record) -> Result<bool, Failure> {
+        let Some(bytes) = self.read(STARTING).await? else {
+            return Ok(record
+                .table()
+                .routes
+                .iter()
+                .all(|route| route.lan.is_none()));
+        };
+        let starting = parsed(&bytes)?;
+        let answers =
+            config::started(&starting, record.table()).is_ok_and(|started| started == starting);
+        if answers || bytes == SHIPPED_STARTING || record.pointed(&config::lan_points(&starting)) {
+            Ok(answers)
+        } else {
+            Err(refused(CHANGED_POINTS))
+        }
+    }
+
+    /// The starting configuration there, or none where there is none.
+    async fn starting(&self) -> Result<Option<Value>, Failure> {
+        self.read(STARTING)
             .await?
-            .map(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .map_err(|_| refused("the table written could not be read"))
-            })
+            .map(|bytes| parsed(&bytes))
             .transpose()
     }
 
-    async fn configuration(&self) -> Result<Value, Failure> {
-        let bytes = self
-            .read(DYNAMIC)
-            .await?
-            .ok_or_else(|| refused("its configuration is not there"))?;
-        String::from_utf8(bytes)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .ok_or_else(|| refused("its configuration could not be read"))
+    /// The dynamic configuration a write replaces, or none where there is no plain file
+    /// there.
+    async fn replaced(&self) -> Result<Option<Vec<u8>>, Failure> {
+        match self.read(DYNAMIC).await {
+            Err(Failure::Refused { .. }) => Ok(None),
+            read => read,
+        }
     }
+}
 
-    /// The starting configuration answering `table`'s ports, where it is not the one
-    /// written: nothing where there is none and the table answers no route on a port.
-    async fn starting(&self, table: &Routing) -> Result<Option<Value>, Failure> {
-        let Some(bytes) = self.read(STARTING).await? else {
-            return if table.routes.iter().any(|route| route.lan.is_some()) {
-                Err(refused("its starting configuration is not there"))
-            } else {
-                Ok(None)
-            };
-        };
-        let starting: Value = String::from_utf8(bytes)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .ok_or_else(|| refused("its starting configuration could not be read"))?;
-        let started = config::started(&starting, table).map_err(|why| refused(&said(&why)))?;
-        Ok((started != starting).then_some(started))
-    }
+/// How far a table stands in Traefik's configuration directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Standing {
+    /// None was written.
+    Unwritten,
+    /// This one, whole.
+    Written(Routing),
+    /// This one was written last, and the configurations there are lemonfiber's own but not
+    /// the ones of it.
+    Unfinished(Routing),
+}
 
-    /// Write `started` as the starting configuration where there is one to write, saying
-    /// whether Traefik takes the table up at once or once it starts again.
-    async fn start(&self, started: Option<Value>) -> Result<Applied, Failure> {
-        let Some(started) = started else {
-            return Ok(Applied::Now);
-        };
-        self.put(STARTING, serialized(&started)).await?;
-        Ok(Applied::OnRestart)
+/// The table answering no name, its certificates held as `tls` says.
+fn unrouted(tls: Tls) -> Routing {
+    Routing {
+        tls,
+        routes: Vec::new(),
     }
+}
+
+/// The starting configuration `bytes` are.
+fn parsed(bytes: &[u8]) -> Result<Value, Failure> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| toml::from_str(text).ok())
+        .ok_or_else(|| refused("its starting configuration could not be read"))
+}
+
+/// The starting configuration answering `table`'s ports, where it is not `starting` already:
+/// nothing where there is none and the table answers no route on a port.
+fn started(starting: Option<&Value>, table: &Routing) -> Result<Option<Value>, Failure> {
+    let Some(starting) = starting else {
+        return if table.routes.iter().any(|route| route.lan.is_some()) {
+            Err(refused("its starting configuration is not there"))
+        } else {
+            Ok(None)
+        };
+    };
+    let started = config::started(starting, table).map_err(|why| refused(&said(&why)))?;
+    Ok((&started != starting).then_some(started))
 }
 
 /// A plain `GET` of its ping, which Traefik answers once it serves.
@@ -133,11 +221,22 @@ fn asked(serving: &Endpoint) -> Request {
 impl Proxying for Traefik {
     async fn apply(&self, table: &Routing) -> Result<Applied, Failure> {
         let configuration = rendered(table)?;
-        let started = self.starting(table).await?;
-        self.put(TABLE, serde_json::to_vec(table).unwrap_or_default())
+        let starting = self.starting().await?;
+        let started = started(starting.as_ref(), table)?;
+        self.standing().await?;
+        let replaced = self.replaced().await?;
+        let points = config::lan_points(&starting.unwrap_or_default());
+        let record = Record::of(table.clone(), &configuration, replaced.as_deref(), &points);
+        self.put(TABLE, serde_json::to_vec(&record).unwrap_or_default())
             .await?;
-        self.put(DYNAMIC, serialized(&configuration)).await?;
-        let applied = self.start(started).await?;
+        self.put(DYNAMIC, configuration).await?;
+        let applied = match started {
+            Some(started) => {
+                self.put(STARTING, serialized(&started)).await?;
+                Applied::OnRestart
+            }
+            None => Applied::Now,
+        };
         if &self.routing().await? == table {
             Ok(applied)
         } else {
@@ -146,41 +245,26 @@ impl Proxying for Traefik {
     }
 
     async fn routing(&self) -> Result<Routing, Failure> {
-        let Some(table) = self.written().await? else {
-            return Ok(Routing {
-                tls: Tls::Automatic,
-                routes: Vec::new(),
-            });
-        };
-        let rendered = rendered(&table)?;
-        if self.starting(&table).await?.is_some() {
-            return Err(refused(
-                "its starting configuration does not answer the table's ports",
-            ));
-        }
-        if self.configuration().await? == rendered {
-            Ok(table)
-        } else {
-            Err(refused(
-                "its configuration is not the one written from the table",
-            ))
-        }
+        Ok(match self.standing().await? {
+            Standing::Unwritten => unrouted(Tls::Automatic),
+            Standing::Written(table) => table,
+            Standing::Unfinished(table) => unrouted(table.tls),
+        })
     }
 
     async fn reload(&self) -> Result<Applied, Failure> {
-        let mut applied = Applied::Now;
-        if let Some(table) = self.written().await? {
-            let configuration = rendered(&table)?;
-            let started = self.starting(&table).await?;
-            self.put(DYNAMIC, serialized(&configuration)).await?;
-            applied = self.start(started).await?;
+        match self.standing().await? {
+            Standing::Unwritten => Ok(Applied::Now),
+            Standing::Written(table) | Standing::Unfinished(table) => self.apply(&table).await,
         }
-        self.routing().await.map(|_| applied)
     }
 }
 
-fn rendered(table: &Routing) -> Result<Value, Failure> {
-    config::rendered(table).map_err(|why| refused(&said(&why)))
+/// The dynamic configuration Traefik serves `table` from, as it is written.
+fn rendered(table: &Routing) -> Result<Vec<u8>, Failure> {
+    config::rendered(table)
+        .map(|configuration| serialized(&configuration))
+        .map_err(|why| refused(&said(&why)))
 }
 
 fn serialized(configuration: &Value) -> Vec<u8> {
