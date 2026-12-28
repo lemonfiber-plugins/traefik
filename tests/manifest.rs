@@ -206,13 +206,7 @@ fn traefik_is_healthy_once_it_answers_ping_on_the_plain_http_entry_point_alone()
 fn traefik_serves_no_api_or_dashboard_and_reaches_nothing_of_its_own() {
     let starting = starting();
 
-    for reaching in [
-        "api",
-        "metrics",
-        "tracing",
-        "experimental",
-        "certificatesResolvers",
-    ] {
+    for reaching in ["api", "tracing", "experimental", "certificatesResolvers"] {
         assert!(!starting.contains_key(reaching), "{reaching}");
     }
     assert_eq!(
@@ -229,6 +223,26 @@ fn traefik_serves_no_api_or_dashboard_and_reaches_nothing_of_its_own() {
             .and_then(Value::as_table)
             .map(|providers| providers.keys().cloned().collect::<Vec<_>>()),
         Some(vec!["file".to_owned()])
+    );
+}
+
+#[test]
+fn traefiks_metrics_are_answered_on_the_declared_port_alone_and_count_its_own_requests() {
+    let starting = starting();
+    let port = service(&manifest(), "traefik")
+        .get("metrics")
+        .and_then(|metrics| metrics.get("port"))
+        .and_then(Value::as_integer)
+        .map(|port| Value::from(format!(":{port}")));
+
+    assert!(port.is_some());
+    assert_eq!(
+        at(&starting, &["entryPoints", "metrics", "address"]).cloned(),
+        port
+    );
+    assert_eq!(
+        starting.get("metrics").and_then(Value::as_table).cloned(),
+        toml::from_str("addInternals = true\n[prometheus]\nentryPoint = \"metrics\"\n").ok()
     );
 }
 

@@ -26,7 +26,8 @@ point is part of the starting configuration, so the adapter writes its entry
 point into `traefik.toml` beside the shipped ones and the core restarts Traefik
 to take it up. Traefik's API and dashboard are off. On plain HTTP it answers `/ping`, which its health
 check asks, and sends everything else to HTTPS. It checks for no new release and
-sends no usage data.
+sends no usage data. It answers how much it serves as metrics on 8082, an entry point
+of their own that is published on this machine alone.
 
 ## What is here
 

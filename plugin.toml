@@ -27,6 +27,7 @@ asks_for    = "Nothing. It answers names on this machine and forwards to the ser
 user_mode   = "uid"
 config_path = "/etc/traefik"
 config_ro   = true
+metrics     = { port = 8082, path = "/metrics", series = ["traefik_entrypoint_requests_total", "traefik_open_connections", "traefik_config_last_reload_success"] }
 
 [[service.publish]]
 port    = 8443

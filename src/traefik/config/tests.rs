@@ -363,7 +363,12 @@ fn an_entry_point_for_a_port_no_route_answers_on_any_more_is_taken_away() {
 
 #[test]
 fn a_port_two_routes_or_traefiks_own_entry_points_answer_on_is_refused() {
-    for (first, second, refused) in [(5055, 5055, 5055), (5055, 8080, 8080), (8443, 5056, 8443)] {
+    for (first, second, refused) in [
+        (5055, 5055, 5055),
+        (5055, 8080, 8080),
+        (8443, 5056, 8443),
+        (5055, 8082, 8082),
+    ] {
         let routing = Routing {
             tls: Tls::Automatic,
             routes: vec![

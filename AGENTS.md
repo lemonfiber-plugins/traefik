@@ -53,7 +53,9 @@ Re-record whenever the adapter's answers or either digest change.
   the file provider as the only provider. It answers `/ping` on the plain-HTTP
   entry point, which its health check asks: ping arrives with the redirect in
   Traefik's first configuration, so it counts healthy only once that redirect is
-  served. The adapter writes `dynamic.toml` and the table it came from,
+  served. Its metrics are answered on an entry point of their own, 8082,
+  and count what Traefik answers itself (`addInternals`): without it Traefik says
+  nothing of requests until the household makes one. The adapter writes `dynamic.toml` and the table it came from,
   `routing.json`, through `lemonfiber_adapter_kit::shared`, and `apply` and
   `reload` answer that the table is in force at once. A configuration that is
   not the one rendered from the table is refused, not served, and `reload`
