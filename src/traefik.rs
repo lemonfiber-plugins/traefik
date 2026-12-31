@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
-use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
+use lemonfiber_adapter_kit::guarding::{own, sentence, Part};
+use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared, LARGEST};
 use lemonfiber_ports::http::{Method, Request};
 use lemonfiber_ports::service::{Applied, Failure, Proxying, Routing, Tls};
 use serde_json::Value;
@@ -89,18 +90,22 @@ impl Traefik {
             .is_ok_and(|answer| answer.is_success())
     }
 
-    async fn read(&self, file: &str) -> Result<Option<Vec<u8>>, Failure> {
+    async fn read(&self, file: &'static str) -> Result<Option<Vec<u8>>, Failure> {
         Shared::at(&self.directory)
-            .read(&SharedName::new(file).map_err(unshared)?)
+            .read(&SharedName::new(file).map_err(|why| unshared(file, &why))?)
             .await
-            .map_err(unshared)
+            .map_err(|why| unshared(file, &why))
     }
 
-    async fn put(&self, file: &str, contents: Vec<u8>) -> Result<(), Failure> {
+    async fn put(&self, file: &'static str, contents: Vec<u8>) -> Result<(), Failure> {
         Shared::at(&self.directory)
-            .write(&SharedName::new(file).map_err(unshared)?, contents, MODE)
+            .write(
+                &SharedName::new(file).map_err(|why| unshared(file, &why))?,
+                contents,
+                MODE,
+            )
             .await
-            .map_err(unshared)
+            .map_err(|why| unshared(file, &why))
     }
 
     /// How far the table last written stands in Traefik's configuration directory.
@@ -108,14 +113,14 @@ impl Traefik {
         let Some(bytes) = self.read(TABLE).await? else {
             return Ok(Standing::Unwritten);
         };
-        let record = Record::read(&bytes).ok_or_else(|| refused(UNREAD))?;
+        let record = Record::read(&bytes).ok_or_else(|| refused(own(UNREAD)))?;
         let held = self.read(DYNAMIC).await?;
         let wrote = held.as_ref().is_some_and(|held| record.wrote(held));
-        let own = held
+        let ours = held
             .as_ref()
             .is_none_or(|held| wrote || record.replaces(held) || held == SHIPPED);
-        if !own {
-            return Err(refused(CHANGED));
+        if !ours {
+            return Err(refused(own(CHANGED)));
         }
         let started = self.points(&record).await?;
         let table = record.table().clone();
@@ -147,7 +152,7 @@ impl Traefik {
         if answers || bytes == SHIPPED_STARTING || record.pointed(&config::lan_points(&starting)) {
             Ok(answers)
         } else {
-            Err(refused(CHANGED_POINTS))
+            Err(refused(own(CHANGED_POINTS)))
         }
     }
 
@@ -194,7 +199,7 @@ fn parsed(bytes: &[u8]) -> Result<Value, Failure> {
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| toml::from_str(text).ok())
-        .ok_or_else(|| refused("its starting configuration could not be read"))
+        .ok_or_else(|| refused(own("its starting configuration could not be read")))
 }
 
 /// The starting configuration answering `table`'s ports, where it is not `starting` already:
@@ -202,12 +207,12 @@ fn parsed(bytes: &[u8]) -> Result<Value, Failure> {
 fn started(starting: Option<&Value>, table: &Routing) -> Result<Option<Value>, Failure> {
     let Some(starting) = starting else {
         return if table.routes.iter().any(|route| route.lan.is_some()) {
-            Err(refused("its starting configuration is not there"))
+            Err(refused(own("its starting configuration is not there")))
         } else {
             Ok(None)
         };
     };
-    let started = config::started(starting, table).map_err(|why| refused(&said(&why)))?;
+    let started = config::started(starting, table).map_err(|why| refused(said(&why)))?;
     Ok((&started != starting).then_some(started))
 }
 
@@ -247,7 +252,7 @@ impl Proxying for Traefik {
         if &self.routing().await? == table {
             Ok(applied)
         } else {
-            Err(refused("the table written reads back as another"))
+            Err(refused(own("the table written reads back as another")))
         }
     }
 
@@ -271,7 +276,7 @@ impl Proxying for Traefik {
 fn rendered(table: &Routing) -> Result<Vec<u8>, Failure> {
     config::rendered(table)
         .map(|configuration| serialized(&configuration))
-        .map_err(|why| refused(&said(&why)))
+        .map_err(|why| refused(said(&why)))
 }
 
 fn serialized(configuration: &Value) -> Vec<u8> {
@@ -280,35 +285,65 @@ fn serialized(configuration: &Value) -> Vec<u8> {
         .into_bytes()
 }
 
+/// What a refusal of the table says.
 fn said(why: &Refused) -> String {
     match why {
-        Refused::Outside => "its certificate or key is named as no plain file beneath the \
-                             proxy's configuration directory"
-            .to_owned(),
-        Refused::Unnamed(name) => format!("{name:?} is not a plain DNS name"),
-        Refused::Twice(name) => format!("{name:?} is the name of two routes"),
-        Refused::Unhosted(host) => format!("{host:?} is not a DNS name or an IPv4 address"),
-        Refused::Unported(port) => format!("{port} is not a port a service answers on"),
-        Refused::Shared(port) => {
-            format!("{port} is a port two routes, or a route and Traefik's own, answer on")
+        Refused::Outside => sentence(&[Part::Own(
+            "its certificate or key is named as no plain file beneath the proxy's \
+             configuration directory",
+        )]),
+        Refused::Unnamed(name) => {
+            sentence(&[Part::Asked(name), Part::Own(" is not a plain DNS name")])
         }
+        Refused::Twice(name) => {
+            sentence(&[Part::Asked(name), Part::Own(" is the name of two routes")])
+        }
+        Refused::Unhosted(host) => sentence(&[
+            Part::Asked(host),
+            Part::Own(" is not a DNS name or an IPv4 address"),
+        ]),
+        Refused::Unported(port) => sentence(&[
+            Part::Number(u64::from(*port)),
+            Part::Own(" is not a port a service answers on"),
+        ]),
+        Refused::Shared(port) => sentence(&[
+            Part::Number(u64::from(*port)),
+            Part::Own(" is a port two routes, or a route and Traefik's own, answer on"),
+        ]),
     }
 }
 
-fn refused(detail: &str) -> Failure {
+fn refused(detail: String) -> Failure {
     Failure::Refused {
         service: SERVICE.to_owned(),
-        detail: detail.to_owned(),
+        detail,
     }
 }
 
-fn unshared(why: Unshared) -> Failure {
-    match why {
-        Unshared::Failed(..) => Failure::Unavailable {
-            service: SERVICE.to_owned(),
-        },
-        refusal => refused(&refusal.to_string()),
-    }
+/// `file` in Traefik's configuration directory that could not be reached: one that is a link, not
+/// plain or too large is refused by its name, so is a directory that is none, and one that is
+/// not there to read or write leaves Traefik unavailable.
+fn unshared(file: &'static str, why: &Unshared) -> Failure {
+    let said: &[Part<'_>] = match why {
+        Unshared::Failed(..) => {
+            return Failure::Unavailable {
+                service: SERVICE.to_owned(),
+            }
+        }
+        Unshared::Large(_) => &[
+            Part::Own(file),
+            Part::Own(" is larger than "),
+            Part::Number(LARGEST),
+            Part::Own(" bytes"),
+        ],
+        Unshared::Linked(name) if name.starts_with(file) => {
+            &[Part::Own(file), Part::Own(" is a link or not a plain file")]
+        }
+        Unshared::Linked(_) | Unshared::Named(_) => &[Part::Own(
+            "its configuration directory is a link or not a directory",
+        )],
+    };
+    refused(sentence(said))
 }
 
 #[cfg(test)]

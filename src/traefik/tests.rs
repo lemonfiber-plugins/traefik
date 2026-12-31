@@ -232,6 +232,30 @@ async fn a_table_that_is_a_link_or_not_a_plain_file_is_refused_naming_it() {
 }
 
 #[tokio::test]
+async fn a_table_too_large_and_a_directory_that_is_none_are_refused_saying_so() {
+    let large = Directory::new("large-table");
+    let written = std::fs::File::create(large.0.join(TABLE))
+        .and_then(|file| file.set_len(lemonfiber_adapter_kit::shared::LARGEST + 1));
+    assert!(written.is_ok());
+    let none = Directory::new("no-directory");
+    let _ = std::fs::write(none.0.join("file"), "");
+
+    for (at, said) in [
+        (large.0.clone(), "routing.json is larger than 4194304 bytes"),
+        (
+            none.0.join("file"),
+            "its configuration directory is a link or not a directory",
+        ),
+    ] {
+        let refused = traefik(&at).routing().await;
+        assert!(
+            matches!(&refused, Err(Failure::Refused { detail, .. }) if detail == said),
+            "{refused:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn every_refusal_of_a_table_says_what_it_refused() {
     let directory = Directory::new("refusals");
     let traefik = traefik(&directory.0);
