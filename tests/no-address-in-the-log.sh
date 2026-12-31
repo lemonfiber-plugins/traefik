@@ -65,12 +65,14 @@ asked() {
 }
 
 stands() {
-  [[ "$({ docker logs traefik-check 2>&1; docker export traefik-check; } | grep -acF "$1")" -gt 0 ]]
+  local secret="$1"
+  [[ "$({ docker logs traefik-check 2>&1; docker export traefik-check; } | grep -acF "$secret")" -gt 0 ]]
 }
 
 kept_out() {
-  asked "$1" "$2"
-  if stands "$1"; then
+  local secret="$1" expected="$2"
+  asked "$secret" "$expected"
+  if stands "$secret"; then
     echo "::error::an address stands in what Traefik writes"
     exit 1
   fi
