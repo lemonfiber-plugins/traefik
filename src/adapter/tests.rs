@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
+use lemonfiber_adapter_kit::testing::unborne;
 use lemonfiber_contract::adapter::{about_path, ready_path, About};
 use serde_json::json;
 use tower::ServiceExt as _;
@@ -52,6 +53,17 @@ fn it_says_it_speaks_proxy_front_for_the_traefik_its_recordings_were_taken_from(
     assert_eq!(
         about.releases.first().map(|one| one.digest.as_str()),
         Some(DIGEST)
+    );
+}
+
+#[tokio::test]
+async fn it_answers_every_operation_it_says_it_offers_and_no_other() {
+    let directory = Directory::new("offers");
+    let traefik = Arc::new(Traefik::at(&directory.0, serving(None)));
+
+    assert_eq!(
+        unborne(&kit(a_key(), traefik), &[]).await,
+        Vec::<String>::new()
     );
 }
 
