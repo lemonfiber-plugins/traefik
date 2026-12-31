@@ -272,11 +272,12 @@ async fn every_refusal_of_a_table_says_what_it_refused() {
         (twice, "the name of two routes"),
         (unhosted, "not a DNS name or an IPv4 address"),
         (unported, "not a port a service answers on"),
-        (outside, "not a plain file beneath"),
+        (outside, "no plain file beneath"),
     ] {
         let refused = traefik.apply(&asked).await;
         assert!(
-            matches!(&refused, Err(Failure::Refused { detail, .. }) if detail.contains(said)),
+            matches!(&refused, Err(Failure::Refused { detail, .. })
+                if detail.contains(said) && !detail.contains("shadow")),
             "{refused:?}"
         );
     }

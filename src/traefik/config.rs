@@ -49,7 +49,7 @@ const LONGEST_SEGMENT: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// A certificate or key that is not a plain file beneath the configuration directory.
-    Outside(String),
+    Outside,
     /// A name that is not a DNS name of letters, digits and hyphens, a wildcard included.
     Unnamed(String),
     /// A name two routes of the table answer on.
@@ -265,7 +265,7 @@ fn beneath(file: &str) -> Result<String, Refused> {
     if plain {
         Ok(format!("{TRAEFIK_CONFIGURATION}/{file}"))
     } else {
-        Err(Refused::Outside(file.to_owned()))
+        Err(Refused::Outside)
     }
 }
 

@@ -284,11 +284,11 @@ fn a_certificate_that_is_not_a_plain_file_beneath_the_configuration_is_refused()
     for path in paths {
         assert_eq!(
             rendered(&table(files(&path, "house.key"))),
-            Err(Refused::Outside(path.clone()))
+            Err(Refused::Outside)
         );
         assert_eq!(
             rendered(&table(files("house.crt", &path))),
-            Err(Refused::Outside(path))
+            Err(Refused::Outside)
         );
     }
 }
