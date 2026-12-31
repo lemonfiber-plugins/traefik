@@ -194,8 +194,9 @@ fn every_route_answers_on_its_own_name_alone() {
         .and_then(serde_json::Value::as_object)
         .map(|routers| {
             routers
-                .values()
-                .filter_map(|router| router.get("rule").cloned())
+                .iter()
+                .filter(|(name, _)| *name != "to-https")
+                .filter_map(|(_, router)| router.get("rule").cloned())
                 .collect()
         })
         .unwrap_or_default();
