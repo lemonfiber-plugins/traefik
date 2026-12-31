@@ -55,3 +55,13 @@ jobs:
             echo "::error::the image started without being able to read the plugin's key as its own user"
             exit 1
           fi
+
+  no-address-in-the-log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No address somebody asks for stands in what Traefik writes
+        run: bash tests/no-address-in-the-log.sh
