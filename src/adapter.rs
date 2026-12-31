@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use lemonfiber_adapter_kit::{Kit, Readiness};
-use lemonfiber_contract::adapter::{About, Release};
+use lemonfiber_contract::adapter::{About, Release, Statement};
 use lemonfiber_contract::capabilities::proxy;
+use lemonfiber_contract::Spoken;
 
 use crate::traefik::Traefik;
 
@@ -19,20 +20,28 @@ pub const UPSTREAM: &str = "Traefik";
 
 include!(concat!(env!("OUT_DIR"), "/fronted.rs"));
 
-/// What this adapter says it is: the contract it speaks and the release it supports.
-#[must_use]
-pub fn about() -> About {
-    About {
-        speaks: vec![lemonfiber_contract::spoken(
-            proxy::front::CAPABILITY,
-            proxy::front::MAJOR,
-        )],
-        upstream: UPSTREAM.to_owned(),
+/// The minor of `proxy.front` this adapter knows every operation and field up to.
+const PROXY_FRONT_MINOR: u32 = 0;
+
+/// Each contract this adapter speaks, offering every operation of it.
+const SPEAKS: &[Spoken] = &[proxy::front::speaking(PROXY_FRONT_MINOR)];
+
+/// What this adapter states of itself: what it speaks and offers, and the release it supports.
+fn statement() -> Statement {
+    Statement {
+        speaks: SPEAKS,
+        upstream: UPSTREAM,
         releases: vec![Release {
             version: RELEASE.to_owned(),
             digest: DIGEST.to_owned(),
         }],
     }
+}
+
+/// What this adapter says it is.
+#[must_use]
+pub fn about() -> About {
+    statement().about()
 }
 
 /// The contract, served from `traefik` under `key`, ready while Traefik's configuration
@@ -44,7 +53,7 @@ pub fn kit(key: String, traefik: Arc<Traefik>) -> Kit {
         let asked = Arc::clone(&asked);
         Box::pin(async move { asked.answers().await })
     });
-    Kit::new(key, about())
+    Kit::new(key, statement())
         .ready_when(ready)
         .serving(proxy::front::served(traefik))
 }

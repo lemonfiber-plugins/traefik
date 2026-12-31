@@ -50,6 +50,13 @@ provides      = ["proxy.front"]
 shares_config = "/traefik"
 posture       = "confined"
 
+[service.offers."proxy.front@1"]
+operations = [
+  "apply",
+  "reload",
+  "routing",
+]
+
 [[proof]]
 id      = "traefik.redirects-plain-http"
 service = "traefik"
