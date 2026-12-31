@@ -1,0 +1,13 @@
+[http.routers.to-https]
+rule = "PathPrefix(`/`)"
+entryPoints = ["web"]
+middlewares = ["unkept", "to-https"]
+service = "noop@internal"
+
+[http.middlewares.to-https.redirectScheme]
+scheme = "https"
+port = "8443"
+permanent = false
+
+[http.middlewares.unkept.headers.customResponseHeaders]
+Cache-Control = "no-store"

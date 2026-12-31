@@ -160,26 +160,27 @@ fn traefik_listens_where_the_manifest_publishes_and_sends_plain_http_to_https() 
         secure
     );
     assert_eq!(published.get("port"), published.get("listens"));
+    let dynamic: Table = read("config/traefik/dynamic.toml")
+        .parse()
+        .unwrap_or_default();
     let redirected = |key: &str| {
         at(
-            &starting(),
-            &[
-                "entryPoints",
-                "web",
-                "http",
-                "redirections",
-                "entryPoint",
-                key,
-            ],
+            &dynamic,
+            &["http", "middlewares", "to-https", "redirectScheme", key],
         )
         .cloned()
     };
     assert_eq!(
-        redirected("to").and_then(|to| to.as_str().map(str::to_owned)),
+        redirected("port").and_then(|port| port.as_str().map(|port| format!(":{port}"))),
         secure
     );
     assert_eq!(redirected("scheme"), Some(Value::from("https")));
-    assert_eq!(redirected("permanent"), Some(Value::from(true)));
+    assert_eq!(redirected("permanent"), Some(Value::from(false)));
+    assert_eq!(
+        at(&starting(), &["entryPoints", "web", "http"]),
+        None,
+        "the entry point sends nobody on itself"
+    );
 }
 
 #[test]

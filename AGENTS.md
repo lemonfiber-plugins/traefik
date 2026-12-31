@@ -51,15 +51,16 @@ Re-record whenever the adapter's answers or either digest change.
   configuration directory is mounted read-only (`config_ro`). `traefik.toml`
   turns the API, the dashboard, the update check and usage data off and names
   the file provider as the only provider. It answers `/ping` on the plain-HTTP
-  entry point, which its health check asks: ping arrives with the redirect in
-  Traefik's first configuration, so it counts healthy only once that redirect is
-  served. Its metrics are answered on an entry point of their own, 8082,
+  entry point, which its health check asks. Its metrics are answered on an entry point of their own, 8082,
   and count what Traefik answers itself (`addInternals`): without it Traefik says
   nothing of requests until the household makes one. The adapter writes `dynamic.toml` and the table it came from,
   `routing.json`, through `lemonfiber_adapter_kit::shared`, and `apply` and
   `reload` answer that the table is in force at once, or on a restart where the
-  `lan-` entry points in `traefik.toml` changed with it. Traefik refuses an empty router table, so a
-  table with no route is written as no `http` section at all.
+  `lan-` entry points in `traefik.toml` changed with it.
+- **Plain HTTP is sent on to HTTPS by a router in `dynamic.toml`,** in the shipped one and
+  in every one written: a temporary redirect that forbids storing it (`D6-R29`), which the
+  redirect Traefik has for an entry point cannot. `tests/plain-http.sh` holds it to that,
+  and to a certificate authority still being answered on that port.
 - **`routing.json` is written first and holds digests** of the `dynamic.toml`
   being written, and of the `dynamic.toml` and `lan-` entry points it replaces.
   Files that are either, or the ones the plugin ships, are lemonfiber's own:

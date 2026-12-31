@@ -1,14 +1,11 @@
+# With an access log, or its log at level DEBUG, Traefik writes the links of invitations in it.
+# Whoever reads such a log can use an invitation before the person it is for.
 [global]
 checkNewVersion = false
 sendAnonymousUsage = false
 
 [entryPoints.web]
 address = ":8080"
-
-[entryPoints.web.http.redirections.entryPoint]
-to = ":8443"
-scheme = "https"
-permanent = true
 
 [entryPoints.websecure]
 address = ":8443"

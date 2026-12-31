@@ -63,13 +63,13 @@ service = "traefik"
 title   = "A household name asked for over plain HTTP is sent to HTTPS"
 fixture = "recordings/traefik/plain-http-is-redirected.json"
 why     = """
-Traefik answers every request on its plain-HTTP entry point with a permanent
-redirect to HTTPS at the same name on 8443, the port lemonfiber publishes its
-HTTPS entry point on. A plain-HTTP answer of anything else would mean a name
-served without TLS.
+Traefik answers every request on its plain-HTTP entry point with a redirect to
+HTTPS at the same name on 8443, the port lemonfiber publishes its HTTPS entry
+point on. It is a temporary one, so no browser keeps the address in it. A
+plain-HTTP answer of anything else would mean a name served without TLS.
 """
 request = { method = "GET", path = "/" }
-expect  = { status = 301 }
+expect  = { status = 302 }
 
 [[proof]]
 id      = "traefik.ready-on-ping"
@@ -78,10 +78,9 @@ title   = "Traefik answers its ping on plain HTTP once its first configuration i
 fixture = "recordings/traefik/ping.json"
 why     = """
 Traefik listens before its first configuration is built, and until then it
-answers every request 404, the redirect to HTTPS included. Its ping arrives
-in that same configuration, so the health check asks it: Traefik counts as
-healthy only once it serves the redirect. A port proxy answers no body, so the
-body Traefik's ping writes is what says Traefik answered.
+answers every request 404. Its ping arrives with that configuration, so the
+health check asks it. A port proxy answers no body, so the body Traefik's ping
+writes is what says Traefik answered.
 """
 request = { method = "GET", path = "/ping" }
 expect  = { status = 200, body_starts_with = "OK" }
@@ -94,11 +93,11 @@ fixture = "recordings/traefik/api-is-redirected.json"
 why     = """
 Traefik's API and dashboard are off, and ping is the one handler of its own
 the plain-HTTP entry point serves. Asked for the API's whole configuration
-there, Traefik answers with the same permanent redirect to HTTPS it gives any
+there, Traefik answers with the same redirect to HTTPS it gives any
 household name, so nothing of its routes or services is read from it.
 """
 request = { method = "GET", path = "/api/rawdata" }
-expect  = { status = 301 }
+expect  = { status = 302 }
 
 [[proof]]
 id      = "traefik.version"

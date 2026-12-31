@@ -95,7 +95,8 @@ starts() {
 mkdir "$work/traefik"
 printf '%s\n' '' '[entryPoints.lan-8090]' 'address = ":8090"' \
   | cat config/traefik/traefik.toml - > "$work/traefik/traefik.toml"
-cat > "$work/traefik/dynamic.toml" <<TOML
+{ cat config/traefik/dynamic.toml; cat <<TOML; } > "$work/traefik/dynamic.toml"
+
 [http.routers.route-0]
 rule = "Host(\`$name\`)"
 entryPoints = ["websecure"]

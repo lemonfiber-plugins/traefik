@@ -46,6 +46,12 @@ pub const CHANGED_POINTS: &str = "the lan- entry points in config/traefik/traefi
     then changes no routes. To let lemonfiber write them again, delete routing.json beside \
     it and run `lemonfiber seed`.";
 
+/// What stands above the starting configuration, whichever routes it is written for.
+pub const LOGGED: &str = "\
+# With an access log, or its log at level DEBUG, Traefik writes the links of invitations in it.
+# Whoever reads such a log can use an invitation before the person it is for.
+";
+
 const MODE: u32 = 0o644;
 
 /// What a refusal of a record that was changed, or that this adapter did not write, says.
@@ -232,7 +238,8 @@ impl Proxying for Traefik {
         self.put(DYNAMIC, configuration).await?;
         let applied = match started {
             Some(started) => {
-                self.put(STARTING, serialized(&started)).await?;
+                let started = [LOGGED.as_bytes(), &serialized(&started)].concat();
+                self.put(STARTING, started).await?;
                 Applied::OnRestart
             }
             None => Applied::Now,

@@ -24,6 +24,17 @@ pub const OWN: [&str; 3] = [STARTING, DYNAMIC, TABLE];
 /// The HTTPS entry point every route answers on.
 pub const ENTRY_POINT: &str = "websecure";
 
+/// The plain-HTTP entry point, which sends everybody on to HTTPS.
+const PLAIN: &str = "web";
+
+/// The port Traefik answers HTTPS on, in its container and on the machine.
+const HTTPS_PORT: &str = "8443";
+
+/// The router and the middleware that send plain HTTP on to HTTPS, and the middleware that has
+/// no browser keep that answer.
+const TO_HTTPS: &str = "to-https";
+const UNKEPT: &str = "unkept";
+
 /// What the entry point a route is answered on by no name is called, before its port.
 const LAN: &str = "lan-";
 
@@ -67,6 +78,7 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
     lan_ports(table)?;
     let mut routers = Map::new();
     let mut services = Map::new();
+    routers.insert(TO_HTTPS.to_owned(), plain());
     for (place, one) in table.routes.iter().enumerate() {
         let id = format!("{ROUTE}-{place}");
         let (router, service) = route(one, &id)?;
@@ -83,13 +95,14 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
         routers.insert(id.clone(), router);
         services.insert(id, service);
     }
-    let mut configuration = Map::new();
-    if !routers.is_empty() {
-        configuration.insert(
-            "http".to_owned(),
-            json!({ "routers": routers, "services": services }),
-        );
+    let mut http = Map::new();
+    http.insert("routers".to_owned(), Value::Object(routers));
+    http.insert("middlewares".to_owned(), middlewares());
+    if !services.is_empty() {
+        http.insert("services".to_owned(), Value::Object(services));
     }
+    let mut configuration = Map::new();
+    configuration.insert("http".to_owned(), Value::Object(http));
     if let Tls::Files { certificate, key } = &table.tls {
         configuration.insert(
             "tls".to_owned(),
@@ -100,6 +113,30 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
         );
     }
     Ok(Value::Object(configuration))
+}
+
+/// The router answering every request over plain HTTP, which hands it to no service.
+fn plain() -> Value {
+    json!({
+        "rule": "PathPrefix(`/`)",
+        "entryPoints": [PLAIN],
+        "middlewares": [UNKEPT, TO_HTTPS],
+        "service": "noop@internal",
+    })
+}
+
+/// What sends a request on to HTTPS at the same address for this once, and has no browser keep
+/// the answer with the address in it. Traefik's own redirect of an entry point carries no
+/// header.
+fn middlewares() -> Value {
+    json!({
+        TO_HTTPS: { "redirectScheme": {
+            "scheme": "https",
+            "port": HTTPS_PORT,
+            "permanent": false,
+        } },
+        UNKEPT: { "headers": { "customResponseHeaders": { "Cache-Control": "no-store" } } },
+    })
 }
 
 /// `starting`, Traefik's starting configuration, with an entry point for each port `table`

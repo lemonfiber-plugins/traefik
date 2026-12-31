@@ -74,14 +74,45 @@ fn every_route_is_a_router_on_its_name_over_https_handing_to_its_own_service() {
     assert_eq!(config.pointer("/tls"), None);
 }
 
+/// The file Traefik starts from says the same as a table with no route.
 #[test]
-fn no_route_is_a_configuration_with_no_http_section_which_traefik_would_refuse_empty() {
+fn no_route_is_a_configuration_that_only_sends_plain_http_to_https() {
     let config = rendered(&Routing {
         tls: Tls::Automatic,
         routes: Vec::new(),
     });
 
-    assert_eq!(config, Ok(json!({})));
+    let shipped: serde_json::Value =
+        toml::from_str(include_str!("../../../config/traefik/dynamic.toml")).unwrap_or_default();
+    assert_eq!(config, Ok(shipped));
+}
+
+/// Traefik's own redirect is a permanent one or carries no header, and a browser may keep it
+/// with the address in it.
+#[test]
+fn plain_http_is_sent_to_https_for_this_once_whatever_the_table() {
+    let config = rendered(&table(Tls::Automatic)).unwrap_or_default();
+
+    assert_eq!(
+        config.pointer("/http/routers/to-https"),
+        Some(&json!({
+            "rule": "PathPrefix(`/`)",
+            "entryPoints": ["web"],
+            "middlewares": ["unkept", "to-https"],
+            "service": "noop@internal",
+        }))
+    );
+    assert_eq!(
+        config.pointer("/http/middlewares"),
+        Some(&json!({
+            "to-https": { "redirectScheme": {
+                "scheme": "https",
+                "port": "8443",
+                "permanent": false,
+            } },
+            "unkept": { "headers": { "customResponseHeaders": { "Cache-Control": "no-store" } } },
+        }))
+    );
 }
 
 #[test]
